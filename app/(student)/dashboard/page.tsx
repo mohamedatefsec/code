@@ -7,6 +7,7 @@ import { StatGrid } from "@/components/StatGrid";
 import { SubjectGlyph } from "@/components/SubjectArt";
 import { isNewLesson } from "@/lib/lesson-badge";
 import { computeStreak } from "@/lib/streak";
+import { computePointsForStudents, rankByPoints } from "@/lib/points";
 import { LeaderboardCard, type LeaderboardEntry } from "@/components/LeaderboardCard";
 import { BadgeCelebration } from "@/components/BadgeCelebration";
 import { ReviewPromptCard } from "@/components/ReviewPromptCard";
@@ -174,29 +175,42 @@ export default async function StudentDashboardPage() {
   ];
   const streak = computeStreak(activityDates);
 
-  // لوحة الصدارة: أعلى 5 طلاب في نفس مجموعة الطالب بعدد الشارات، مع تمييز
-  // ترتيب الطالب الحالي حتى لو مش ضمن الخمسة الأوائل.
-  let leaderboard: LeaderboardEntry[] = [];
+  // لوحة الصدارة بالنقاط (lib/points.ts): أعلى 5 طلاب في نفس مجموعة الطالب،
+  // بتبويبين "الأسبوع ده" و"الكل"، مع إظهار ترتيب الطالب الحالي الحقيقي حتى
+  // لو مش ضمن الخمسة الأوائل.
+  let leaderboardWeek: LeaderboardEntry[] = [];
+  let leaderboardAll: LeaderboardEntry[] = [];
   if (profile?.groupId) {
     const groupmates = await db.studentProfile.findMany({
       where: { groupId: profile.groupId },
-      select: { id: true, fullName: true, _count: { select: { studentBadges: true } } },
-      orderBy: { studentBadges: { _count: "desc" } },
+      select: { id: true, fullName: true },
+      orderBy: { fullName: "asc" },
     });
-    leaderboard = groupmates.slice(0, 5).map((s) => ({
-      id: s.id,
-      name: s.fullName,
-      badgeCount: s._count.studentBadges,
-      isMe: s.id === profile.id,
-    }));
-    const meIncluded = leaderboard.some((e) => e.isMe);
-    if (!meIncluded) {
-      const meIndex = groupmates.findIndex((s) => s.id === profile.id);
-      if (meIndex !== -1) {
-        const me = groupmates[meIndex];
-        leaderboard.push({ id: me.id, name: me.fullName, badgeCount: me._count.studentBadges, isMe: true });
-      }
-    }
+    const names = new Map(groupmates.map((s) => [s.id, s.fullName]));
+    const points = await computePointsForStudents(groupmates.map((s) => s.id));
+
+    const buildBoard = (mode: "week" | "all"): LeaderboardEntry[] => {
+      const ranked = rankByPoints(
+        groupmates.map((s) => {
+          const p = points.get(s.id)!;
+          return mode === "week"
+            ? { id: s.id, points: p.week, reachedAt: p.weekReachedAt }
+            : { id: s.id, points: p.total, reachedAt: p.totalReachedAt };
+        })
+      ).map((r, i) => ({
+        id: r.id,
+        name: names.get(r.id) ?? "",
+        points: r.points,
+        rank: i + 1,
+        isMe: r.id === profile.id,
+      }));
+      const top = ranked.slice(0, 5);
+      const me = ranked.find((e) => e.isMe);
+      if (me && !top.some((e) => e.isMe)) top.push(me);
+      return top;
+    };
+    leaderboardWeek = buildBoard("week");
+    leaderboardAll = buildBoard("all");
   }
 
   const allBadges = await db.badge.findMany();
@@ -373,7 +387,7 @@ export default async function StudentDashboardPage() {
 
           {reviewTotal > 0 && <ReviewPromptCard total={reviewTotal} pending={reviewPending} />}
 
-          <LeaderboardCard entries={leaderboard} groupName={profile?.group?.name ?? null} />
+          <LeaderboardCard week={leaderboardWeek} all={leaderboardAll} groupName={profile?.group?.name ?? null} />
 
           {/* جديد على المنصة */}
           <section className="rounded-2xl border border-border bg-surface p-5 shadow-elevated">
