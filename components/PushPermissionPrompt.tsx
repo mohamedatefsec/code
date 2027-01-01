@@ -30,10 +30,48 @@ function isStandalone() {
   );
 }
 
-type BannerState = "hidden" | "ready-to-enable" | "ios-needs-install" | "enabling" | "enabled" | "unsupported";
+type BannerState =
+  | "hidden"
+  | "ready-to-enable"
+  | "ios-needs-install"
+  | "enabling"
+  | "waiting-permission"
+  | "enabled"
+  | "failed"
+  | "unsupported";
+
+/// نتيجة محاولة الاشتراك - كل فشل ليه سبب واضح بدل "جاري التفعيل" للأبد
+type SubscribeResult = "ok" | "no-key" | "sw-failed" | "subscribe-failed" | "server-failed";
+
+const FAIL_MESSAGES: Record<Exclude<SubscribeResult, "ok">, string> = {
+  "no-key": "الإشعارات مش متجهّزة على المنصة لسه (مفتاح الإشعارات ناقص). بلّغ المدرّس.",
+  "sw-failed":
+    "المتصفح ده مش قادر يشغّل الإشعارات. جرّب تفتح المنصة من Chrome نفسه (مش من جوه فيسبوك أو واتساب).",
+  "subscribe-failed":
+    "المتصفح رفض تسجيل الجهاز للإشعارات. اتأكد إن الإشعارات مسموحة للمنصة من إعدادات الموقع، وجرّب تاني.",
+  "server-failed": "حصلت مشكلة وإحنا بنحفظ اشتراكك. جرّب تاني بعد شوية.",
+};
+
+/// بيرجّع نتيجة الـ promise، أو null لو عدّى الوقت المحدد من غير رد
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
 
 export function PushPermissionPrompt() {
   const [state, setState] = useState<BannerState>("hidden");
+  const [failReason, setFailReason] = useState<string>("");
 
   useEffect(() => {
     const supported =
@@ -66,46 +104,97 @@ export function PushPermissionPrompt() {
     }
   }, []);
 
-  async function ensureSubscribed() {
+  /// قبل كده كان بيستنى navigator.serviceWorker.ready من غير حد أقصى - ولو
+  /// الـ Service Worker ما اتسجّلش (متصفح جوه فيسبوك/واتساب مثلًا) كان بيفضل
+  /// مستني للأبد والطالب يشوف "جاري التفعيل..." وخلاص. دلوقتي كل خطوة ليها
+  /// وقت أقصى وسبب فشل واضح.
+  async function ensureSubscribed(): Promise<SubscribeResult> {
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+
+    let registration: ServiceWorkerRegistration | null = null;
     try {
-      const registration = await navigator.serviceWorker.ready;
-      let subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-        if (!publicKey) return;
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        });
-      }
-      await fetch("/api/push/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpoint: subscription.endpoint,
-          keys: subscription.toJSON().keys,
-          userAgent: navigator.userAgent.slice(0, 300),
-        }),
-      });
-    } catch {
-      // فشل صامت - المنصة تفضل شغالة عادي من غير إشعارات
+      await withTimeout(navigator.serviceWorker.register("/sw.js"), 10000);
+      registration = await withTimeout(navigator.serviceWorker.ready, 10000);
+    } catch (err) {
+      console.error("[push] service worker", err);
     }
+    if (!registration) return "sw-failed";
+
+    let subscription: PushSubscription | null = null;
+    try {
+      subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        if (!publicKey) return "no-key";
+        subscription = await withTimeout(
+          registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey),
+          }),
+          15000
+        );
+      }
+    } catch (err) {
+      console.error("[push] subscribe", err);
+    }
+    if (!subscription) return "subscribe-failed";
+
+    try {
+      const res = await withTimeout(
+        fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            endpoint: subscription.endpoint,
+            keys: subscription.toJSON().keys,
+            userAgent: navigator.userAgent.slice(0, 300),
+          }),
+        }),
+        15000
+      );
+      if (!res || !res.ok) {
+        if (res) console.error("[push] server", res.status, await res.text().catch(() => ""));
+        return "server-failed";
+      }
+    } catch (err) {
+      console.error("[push] server", err);
+      return "server-failed";
+    }
+    return "ok";
+  }
+
+  function fail(reason: Exclude<SubscribeResult, "ok">) {
+    setFailReason(FAIL_MESSAGES[reason]);
+    setState("failed");
   }
 
   async function handleEnable() {
     setState("enabling");
     try {
-      const permission = await Notification.requestPermission();
+      // طلب الإذن: على بعض الموبايلات (خصوصًا لما المنصة مثبّتة كتطبيق) كروم
+      // بيعرض الطلب بشكل "هادي" صغير أو مش بيعرضه خالص، فالـ promise بيفضل
+      // معلّق. بعد 8 ثواني بنعرض للطالب إزاي يسمح بالإشعارات بنفسه.
+      const permissionPromise = Notification.requestPermission();
+      let permission = await withTimeout(permissionPromise, 8000);
+      if (permission === null) {
+        setState("waiting-permission");
+        permission = await permissionPromise;
+        setState("enabling");
+      }
       if (permission !== "granted") {
         setState("hidden");
         localStorage.setItem(DISMISS_KEY, String(Date.now()));
         return;
       }
-      await ensureSubscribed();
+      const result = await ensureSubscribed();
+      if (result !== "ok") {
+        fail(result);
+        return;
+      }
       setState("enabled");
       setTimeout(() => setState("hidden"), 2500);
-    } catch {
-      setState("hidden");
+    } catch (err) {
+      console.error("[push] enable", err);
+      fail("subscribe-failed");
     }
   }
 
@@ -159,6 +248,44 @@ export function PushPermissionPrompt() {
           )}
           {state === "enabling" && (
             <p className="text-sm text-ink-soft">جاري التفعيل...</p>
+          )}
+          {state === "waiting-permission" && (
+            <>
+              <p className="font-bold text-ink text-sm">مستنيين إذنك بالإشعارات</p>
+              <p className="text-xs text-ink-soft mt-0.5 leading-5">
+                لو ماظهرلكش طلب السماح: افتح المنصة في Chrome، ودوس على علامة القفل 🔒 جنب العنوان ←
+                الأذونات ← الإشعارات ← سماح. وبعدين ارجع دوس &quot;تفعيل الإشعارات&quot; تاني.
+              </p>
+              <div className="flex items-center gap-2 mt-3">
+                <button
+                  onClick={handleDismiss}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-ink-soft hover:bg-canvas"
+                >
+                  إغلاق
+                </button>
+              </div>
+            </>
+          )}
+          {state === "failed" && (
+            <>
+              <p className="font-bold text-ink text-sm">ماقدرناش نفعّل الإشعارات</p>
+              <p className="text-xs text-ink-soft mt-0.5 leading-5">{failReason}</p>
+              <div className="flex items-center gap-2 mt-3">
+                <button
+                  onClick={handleEnable}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-white"
+                  style={{ background: "var(--gradient-brand)" }}
+                >
+                  جرّب تاني
+                </button>
+                <button
+                  onClick={handleDismiss}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-ink-soft hover:bg-canvas"
+                >
+                  إغلاق
+                </button>
+              </div>
+            </>
           )}
           {state === "enabled" && (
             <p className="text-sm font-bold text-ink">✅ تم تفعيل الإشعارات بنجاح</p>
