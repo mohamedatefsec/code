@@ -35,10 +35,16 @@ export function LogoutButton() {
       // والكوكي المحذوف يتقرأ صح، ومفيش كاش قديم يرجّعه للوحة.
       window.location.assign("/login");
     } catch {
-      // الكوكي بتاع الجلسة httpOnly ومينفعش يتمسح من المتصفح، فلو الطلب
-      // ما وصلش لازم نوضّح للمستخدم بدل ما نوهمه إنه خرج.
-      setFailed(true);
-      setLoading(false);
+      // الطلب فشل (شبكة الموبايل، مهلة، إضافة بتحجب الطلبات...). بدل ما
+      // نقول "تعذّر الخروج" ونسيبه متعلّق: تنقّل كامل لـ /login?reason=logout
+      // - proxy.ts بيمسح كوكي الجلسة من السيرفر في أي طلب /login فيه reason،
+      // فالخروج بيحصل حتى من غير الـ fetch. لو حتى التنقّل ده ما حصلش،
+      // الزرار بيرجع يتعاد.
+      window.location.assign("/login?reason=logout");
+      setTimeout(() => {
+        setFailed(true);
+        setLoading(false);
+      }, 8000);
     } finally {
       clearTimeout(timer);
     }
