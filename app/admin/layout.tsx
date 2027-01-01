@@ -11,7 +11,8 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const user = await requireActiveUser("admin");
-  if (!user) redirect("/login");
+  // reason عشان proxy.ts يمسح الكوكي القديم بدل ما يرجّعه هنا (حلقة تحويل)
+  if (!user) redirect("/login?reason=session-ended");
 
   // نشر أي درس/اختبار مجدول جه ميعاده (سريع، ومحمي من التكرار)
   await publishDueContent();

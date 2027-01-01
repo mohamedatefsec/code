@@ -74,6 +74,16 @@ export async function proxy(req: NextRequest) {
 
   // مستخدم مسجّل دخوله بالفعل يحاول فتح صفحة تسجيل الدخول → حوّله للوحته
   if (pathname === "/login" && session) {
+    // الصفحة المحمية (layout) هي اللي بعتته هنا بسبب (reason=session-ended
+    // أو blocked): التوقيع سليم بس الجلسة اتلغت في قاعدة البيانات (دخل من
+    // جهاز تاني، أو الحساب اتعطّل). لو حوّلناه للوحته تاني هيرجع هنا تاني
+    // = حلقة تحويل لا نهائية ("تم توجيهك مرات كثيرة جدًا"). فنمسح الكوكي
+    // القديم ونسيبه يشوف صفحة الدخول ورسالة السبب.
+    if (req.nextUrl.searchParams.has("reason")) {
+      const res = NextResponse.next();
+      res.cookies.delete(SESSION_COOKIE);
+      return res;
+    }
     const target = session.role === "admin" ? "/admin/dashboard" : "/dashboard";
     return renewIfNeeded(session.payload, NextResponse.redirect(new URL(target, req.url)));
   }
