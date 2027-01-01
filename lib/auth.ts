@@ -1,9 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
-
-const SESSION_COOKIE = "code_ai_session";
-const SESSION_DURATION_SECONDS = 60 * 60 * 8; // 8 ساعات
+import { SESSION_COOKIE, REMEMBER_SESSION_SECONDS, SHORT_SESSION_SECONDS } from "./session-config";
 
 function getSecretKey() {
   const secret = process.env.JWT_SECRET;
@@ -19,6 +17,8 @@ export type SessionPayload = {
   /// موجود فقط لجلسات الطلاب - يُقارَن بـ currentSessionId في قاعدة
   /// البيانات لإبطال أي جهاز قديم فور تسجيل الدخول من جهاز جديد.
   sessionId?: string;
+  /// "افتكرني على الجهاز ده": جلسة 30 يوم بتتجدد مع الاستخدام (proxy.ts)
+  remember?: boolean;
 };
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -35,10 +35,11 @@ export async function verifyPassword(
 export async function createSessionToken(
   payload: SessionPayload
 ): Promise<string> {
+  const seconds = payload.remember ? REMEMBER_SESSION_SECONDS : SHORT_SESSION_SECONDS;
   return new SignJWT({ ...payload })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
+    .setExpirationTime(`${seconds}s`)
     .sign(getSecretKey());
 }
 
@@ -55,6 +56,7 @@ export async function verifySessionToken(
         userId: payload.userId,
         role: payload.role,
         sessionId: typeof payload.sessionId === "string" ? payload.sessionId : undefined,
+        remember: payload.remember === true,
       };
     }
     return null;
@@ -64,14 +66,15 @@ export async function verifySessionToken(
 }
 
 /** يُستخدم داخل Server Components / Route Handlers لإنشاء الكوكي بعد تسجيل الدخول. */
-export async function setSessionCookie(token: string) {
+/// remember=true: كوكي بيعيش 30 يوم. remember=false: كوكي جلسة بيتمسح مع قفل المتصفح.
+export async function setSessionCookie(token: string, remember = false) {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: SESSION_DURATION_SECONDS,
+    ...(remember ? { maxAge: REMEMBER_SESSION_SECONDS } : {}),
   });
 }
 
@@ -96,7 +99,7 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
   // كل الصفحات والـ API الخاصة بالطالب بتمر من هنا أصلًا.
   //
   // وكمان (للأدمن والطالب): الحساب لازم يكون لسه موجود وstatus=active، وإلا
-  // الجلسة (JWT بيعيش 8 ساعات) كانت هتفضل شغّالة على الـ API حتى بعد ما
+  // الجلسة (JWT بيعيش لحد 30 يوم) كانت هتفضل شغّالة على الـ API حتى بعد ما
   // الحساب يتعطّل أو يتمسح.
   const { db } = await import("./db");
   const user = await db.user.findUnique({

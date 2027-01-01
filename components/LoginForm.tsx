@@ -52,6 +52,7 @@ function LoginFormInner({
   );
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -61,7 +62,7 @@ function LoginFormInner({
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier, password, remember }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -223,6 +224,21 @@ function LoginFormInner({
               </button>
               </div>
             </div>
+
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                className="mt-0.5 w-4.5 h-4.5 shrink-0 accent-[var(--color-primary)]"
+              />
+              <span className="text-sm leading-6">
+                <span className="font-semibold text-ink">افتكرني على الجهاز ده</span>
+                <span className="block text-xs text-ink-soft">
+                  شيل العلامة لو الجهاز مش بتاعك (زي جهاز المعمل أو موبايل حد تاني).
+                </span>
+              </span>
+            </label>
 
             {error && (
               <motion.div

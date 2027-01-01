@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { identifier, password } = parsed.data;
+  const { identifier, password, remember } = parsed.data;
 
   // الحماية من التخمين: عدّاد محاولات فاشلة في قاعدة البيانات (lib/login-throttle.ts)
   const ip = clientIp(req.headers);
@@ -94,8 +94,8 @@ export async function POST(req: NextRequest) {
   // بنفس حساب الطالب في نفس الوقت). الأدمن مش متأثر بالقيد ده.
   const sessionId = user.role === "student" ? crypto.randomUUID() : undefined;
 
-  const token = await createSessionToken({ userId: user.id, role: user.role, sessionId });
-  await setSessionCookie(token);
+  const token = await createSessionToken({ userId: user.id, role: user.role, sessionId, remember });
+  await setSessionCookie(token, remember);
 
   await db.user.update({
     where: { id: user.id },

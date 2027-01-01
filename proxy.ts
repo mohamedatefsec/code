@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jwtVerify } from "jose";
-
-const SESSION_COOKIE = "code_ai_session";
+import { jwtVerify, SignJWT, type JWTPayload } from "jose";
+import { SESSION_COOKIE, REMEMBER_SESSION_SECONDS, RENEW_AFTER_SECONDS } from "./lib/session-config";
 
 function getSecretKey() {
   return new TextEncoder().encode(process.env.JWT_SECRET);
@@ -13,12 +12,39 @@ async function readSession(req: NextRequest) {
   try {
     const { payload } = await jwtVerify(token, getSecretKey());
     if (payload.role === "admin" || payload.role === "student") {
-      return { userId: payload.userId as string, role: payload.role as "admin" | "student" };
+      return { userId: payload.userId as string, role: payload.role as "admin" | "student", payload };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/// تجديد جلسة "افتكرني": لو عدّى على إصدار التوكن أكتر من يوم، بنصدر توكن جديد
+/// بنفس البيانات بالظبط (ومنها sessionId، فقيد الجهاز الواحد زي ما هو) وصلاحية
+/// 30 يوم من النهارده. كده الطالب اللي بيفتح المنصة باستمرار مش بيخرج أبدًا.
+async function renewIfNeeded(payload: JWTPayload, res: NextResponse) {
+  if (payload.remember !== true) return res;
+  const issuedAt = typeof payload.iat === "number" ? payload.iat : 0;
+  if (Date.now() / 1000 - issuedAt < RENEW_AFTER_SECONDS) return res;
+  try {
+    const { userId, role, sessionId } = payload;
+    const token = await new SignJWT({ userId, role, sessionId, remember: true })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime(`${REMEMBER_SESSION_SECONDS}s`)
+      .sign(getSecretKey());
+    res.cookies.set(SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: REMEMBER_SESSION_SECONDS,
+    });
+  } catch {
+    // لو التجديد فشل لأي سبب، الجلسة الحالية لسه صالحة - نكمّل عادي
+  }
+  return res;
 }
 
 export async function proxy(req: NextRequest) {
@@ -49,10 +75,10 @@ export async function proxy(req: NextRequest) {
   // مستخدم مسجّل دخوله بالفعل يحاول فتح صفحة تسجيل الدخول → حوّله للوحته
   if (pathname === "/login" && session) {
     const target = session.role === "admin" ? "/admin/dashboard" : "/dashboard";
-    return NextResponse.redirect(new URL(target, req.url));
+    return renewIfNeeded(session.payload, NextResponse.redirect(new URL(target, req.url)));
   }
 
-  return NextResponse.next();
+  return session ? renewIfNeeded(session.payload, NextResponse.next()) : NextResponse.next();
 }
 
 export const config = {

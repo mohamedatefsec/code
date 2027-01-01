@@ -3,6 +3,8 @@ import { z } from "zod";
 export const loginSchema = z.object({
   identifier: z.string().min(1, "أدخل اسم المستخدم أو كود الطالب").max(100),
   password: z.string().min(1, "أدخل كلمة المرور").max(200),
+  /// "افتكرني على الجهاز ده" - الافتراضي true لو الحقل مش مبعوت
+  remember: z.boolean().optional().default(true),
 });
 
 export const groupCreateSchema = z.object({
