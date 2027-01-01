@@ -49,6 +49,16 @@ const NAV_ITEMS = [
     ),
   },
   {
+    href: "/lab",
+    label: "المعمل",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" strokeWidth={1.8} className="w-5 h-5">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" />
+        <path d="m7.5 10 2.5 2-2.5 2M12.5 15h4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
     href: "/quizzes",
     label: "الاختبارات",
     icon: (
@@ -308,8 +318,8 @@ export function StudentShell({
 
       {/* شريط تنقّل سفلي للموبايل فقط */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(0,0,0,0.15)]">
-        {/* grid-cols-6 بعدد الأزرار بالظبط عشان كلهم يفضلوا في صف واحد */}
-        <div className="grid grid-cols-6 px-1 pt-1.5 pb-1">
+        {/* grid-cols-7 بعدد الأزرار بالظبط عشان كلهم يفضلوا في صف واحد */}
+        <div className="grid grid-cols-7 px-1 pt-1.5 pb-1">
           {NAV_ITEMS.map((item) => {
             const active = pathname === item.href || pathname?.startsWith(item.href + "/");
             return (
@@ -322,7 +332,7 @@ export function StudentShell({
                 }`}
               >
                 {/* كبسولة ملوّنة بتتزحلق من الزرار القديم للجديد لما الطالب يتنقّل */}
-                <span className="relative grid h-8 w-12 place-items-center">
+                <span className="relative grid h-8 w-11 place-items-center">
                   {active && (
                     <motion.span
                       layoutId="student-bottom-nav"

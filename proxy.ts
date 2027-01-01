@@ -52,7 +52,7 @@ export async function proxy(req: NextRequest) {
   const session = await readSession(req);
 
   const isAdminArea = pathname.startsWith("/admin");
-  const isStudentArea = pathname.startsWith("/dashboard") || pathname.startsWith("/lessons") || pathname.startsWith("/quizzes") || pathname.startsWith("/results") || pathname.startsWith("/review") || pathname.startsWith("/profile");
+  const isStudentArea = pathname.startsWith("/dashboard") || pathname.startsWith("/lessons") || pathname.startsWith("/quizzes") || pathname.startsWith("/results") || pathname.startsWith("/review") || pathname.startsWith("/profile") || pathname.startsWith("/lab");
 
   // منطقة الأدمن: تتطلب دور admin
   if (isAdminArea) {
@@ -100,6 +100,7 @@ export const config = {
     "/results/:path*",
     "/review/:path*",
     "/profile/:path*",
+    "/lab/:path*",
     "/login",
   ],
 };
