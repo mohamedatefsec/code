@@ -7,7 +7,9 @@ import { StatGrid } from "@/components/StatGrid";
 import { SubjectGlyph } from "@/components/SubjectArt";
 import { isNewLesson } from "@/lib/lesson-badge";
 import { computeStreak } from "@/lib/streak";
-import { computePointsForStudents, rankByPoints } from "@/lib/points";
+import { computePointsForStudents, rankByPoints, type PointsSummary } from "@/lib/points";
+import { getLevel } from "@/lib/levels";
+import { LevelCard } from "@/components/LevelCard";
 import { LeaderboardCard, type LeaderboardEntry } from "@/components/LeaderboardCard";
 import { BadgeCelebration } from "@/components/BadgeCelebration";
 import { ReviewPromptCard } from "@/components/ReviewPromptCard";
@@ -180,6 +182,7 @@ export default async function StudentDashboardPage() {
   // لو مش ضمن الخمسة الأوائل.
   let leaderboardWeek: LeaderboardEntry[] = [];
   let leaderboardAll: LeaderboardEntry[] = [];
+  let groupPoints: Map<string, PointsSummary> | null = null;
   if (profile?.groupId) {
     const groupmates = await db.studentProfile.findMany({
       where: { groupId: profile.groupId },
@@ -188,6 +191,7 @@ export default async function StudentDashboardPage() {
     });
     const names = new Map(groupmates.map((s) => [s.id, s.fullName]));
     const points = await computePointsForStudents(groupmates.map((s) => s.id));
+    groupPoints = points;
 
     const buildBoard = (mode: "week" | "all"): LeaderboardEntry[] => {
       const ranked = rankByPoints(
@@ -203,6 +207,7 @@ export default async function StudentDashboardPage() {
         points: r.points,
         rank: i + 1,
         isMe: r.id === profile.id,
+        levelIcon: getLevel(points.get(r.id)?.total ?? 0).current.icon,
       }));
       const top = ranked.slice(0, 5);
       const me = ranked.find((e) => e.isMe);
@@ -212,6 +217,13 @@ export default async function StudentDashboardPage() {
     leaderboardWeek = buildBoard("week");
     leaderboardAll = buildBoard("all");
   }
+
+  // مستوى الطالب (lib/levels.ts) من مجموع نقاطه - لو الطالب مش في مجموعة
+  // بنحسب نقاطه هو بس.
+  const myTotalPoints = profile
+    ? (groupPoints?.get(profile.id) ?? (await computePointsForStudents([profile.id])).get(profile.id))?.total ?? 0
+    : 0;
+  const myLevel = getLevel(myTotalPoints);
 
   const allBadges = await db.badge.findMany();
   const earnedBadgeRecords = profile
@@ -331,6 +343,9 @@ export default async function StudentDashboardPage() {
                 </span>
                 {streakLine(streak)}
               </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 backdrop-blur px-3 py-1.5 font-semibold text-white">
+                <span aria-hidden="true">{myLevel.current.icon}</span> مستوى {myLevel.current.name}
+              </span>
               <span className="inline-flex items-center rounded-full bg-white/15 backdrop-blur px-3 py-1.5 text-white/90">
                 {profile?.group ? `مجموعة ${profile.group.name}` : "لسه مش في مجموعة"}
               </span>
@@ -350,6 +365,7 @@ export default async function StudentDashboardPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] items-start">
         {/* ===== العمود الأساسي: المهمة + الخريطة + الشارات ===== */}
         <div className="space-y-6 min-w-0">
+          {profile && <LevelCard studentId={profile.id} totalPoints={myTotalPoints} />}
           {missions.length > 0 && <MissionCard missions={missions} />}
           <JourneyMap units={journey.units} initialUnitId={journey.currentUnitId} />
           <BadgeShelf badges={shelfBadges} />

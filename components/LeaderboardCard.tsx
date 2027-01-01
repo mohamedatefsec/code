@@ -10,6 +10,8 @@ export type LeaderboardEntry = {
   /// الترتيب الحقيقي في المجموعة (1 = الأول) - مهم لما الطالب يظهر تحت الخمسة الأوائل
   rank: number;
   isMe: boolean;
+  /// أيقونة مستوى الطالب (lib/levels.ts) من مجموع نقاطه
+  levelIcon?: string;
 };
 
 type Tab = "week" | "all";
@@ -95,6 +97,11 @@ export function LeaderboardCard({
                 {MEDALS[entry.rank - 1] ?? entry.rank}
               </span>
               <span className={`flex-1 min-w-0 truncate ${entry.isMe ? "font-semibold text-primary" : "text-ink"}`}>
+                {entry.levelIcon && (
+                  <span className="me-1" title="المستوى" aria-hidden="true">
+                    {entry.levelIcon}
+                  </span>
+                )}
                 {entry.name}
                 {entry.isMe && <span className="text-xs text-ink-soft font-normal"> (أنت)</span>}
               </span>
